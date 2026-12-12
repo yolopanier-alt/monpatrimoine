@@ -13,15 +13,14 @@
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
-<header><h1 id="titre">Vue d'ensemble</h1><button id="masquer" aria-label="Masquer les montants">👁</button></header>
+<header><h1 id="titre">Vue d'ensemble</h1><div><button id="masquer" aria-label="Masquer les montants">👁</button><button id="reg" data-v="reglages" aria-label="Réglages">⚙️</button></div></header>
 <main id="vue"></main>
 <nav id="nav">
-  <button data-v="accueil">🏠<span>Résumé</span></button>
+  <button data-v="accueil">🏠<span>Accueil</span></button>
   <button data-v="pea">📈<span>PEA</span></button>
+  <button data-v="plus" class="plus" aria-label="Ajouter">＋</button>
   <button data-v="divs">💶<span>Dividendes</span></button>
-  <button data-v="comptes">🏦<span>Comptes</span></button>
   <button data-v="actus">📰<span>Actus</span></button>
-  <button data-v="reglages">⚙️<span>Réglages</span></button>
 </nav>
 <script src="app.js"></script>
 </body>

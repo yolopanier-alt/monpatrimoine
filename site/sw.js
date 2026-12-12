@@ -1,4 +1,4 @@
-const C='mp-v1';
+const C='mp-v2';
 const FICHIERS=['./','index.html','style.css','app.js','manifest.webmanifest','icon-192.png','icon-512.png'];
 self.addEventListener('install',e=>e.waitUntil(caches.open(C).then(c=>c.addAll(FICHIERS))));
 /* Réseau d'abord (pour les mises à jour), copie locale si hors ligne */

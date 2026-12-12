@@ -27,3 +27,15 @@ nav button.on span{color:var(--acc);font-weight:700}
 .cache .m{filter:blur(7px)}
 a{color:var(--txt);text-decoration:none}
 svg{width:100%;height:90px}
+.centre{text-align:center}.centre .row{text-align:left}
+h3{margin:0 0 6px;font-size:18px}
+.donut{width:150px;height:150px;border-radius:50%;margin:16px auto;-webkit-mask:radial-gradient(circle,transparent 52px,#000 53px);mask:radial-gradient(circle,transparent 52px,#000 53px)}
+.alerte{display:flex;justify-content:space-between;align-items:center;gap:10px;border:1px solid var(--c3)}
+.large{display:block;width:100%;padding:14px;margin-bottom:8px}
+nav button.plus{flex:0 0 56px;height:56px;margin:-18px 6px 0;border-radius:50%;background:var(--acc);color:#06231a;font-size:30px;padding:0}
+.tuiles{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:12px}
+.tuile{background:var(--card);border-radius:14px;padding:16px 8px;display:flex;flex-direction:column;align-items:center;gap:6px}
+.tuile b{font-size:26px}.tuile small{display:block;color:var(--mut)}
+.etapes{display:flex;gap:6px;margin-bottom:12px}.etapes i{flex:1;height:5px;border-radius:3px;background:var(--line)}.etapes i.on{background:var(--acc)}
+.bloc{border-top:1px solid var(--line);padding-top:12px;margin-top:8px}
+.setup nav,.setup #reg,.setup #masquer{display:none}
