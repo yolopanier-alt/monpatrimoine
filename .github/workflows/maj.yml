@@ -1,0 +1,47 @@
+
+name: Mise à jour et publication
+
+on:
+  workflow_dispatch:
+  push:
+  schedule:
+    - cron: "15 8,12,17 * * 1-5"
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+
+jobs:
+  publier:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - run: pip install yfinance
+
+      - run: python scripts/maj.py
+        continue-on-error: true
+
+      - run: |
+          git config user.name "maj-auto"
+          git config user.email "maj-auto@users.noreply.github.com"
+          git add site/data/market.json
+          git diff --cached --quiet || (git commit -m "Mise à jour des cours" && git push)
+
+      - uses: actions/configure-pages@v5
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+
+      - uses: actions/deploy-pages@v4
