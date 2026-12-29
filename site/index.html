@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <!-- L'appli ne peut contacter AUCUN autre serveur que le sien -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; form-action 'none'; base-uri 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self' https://proxy.cors.dev; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; form-action 'none'; base-uri 'none'">
 <meta name="referrer" content="no-referrer">
 <meta name="theme-color" content="#0f1720">
 <title>Mon patrimoine</title>
@@ -13,7 +13,7 @@
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
-<header><h1 id="titre">Vue d'ensemble</h1><div><button id="masquer" aria-label="Masquer les montants">👁</button><button id="reg" data-v="reglages" aria-label="Réglages">⚙️</button></div></header>
+<header><h1 id="titre">Vue d'ensemble</h1><div><button id="rafr" aria-label="Actualiser les cours">↻</button><button id="masquer" aria-label="Masquer les montants">👁</button><button id="reg" data-v="reglages" aria-label="Réglages">⚙️</button></div></header>
 <main id="vue"></main>
 <nav id="nav">
   <button data-v="accueil">🏠<span>Accueil</span></button>

@@ -1,8 +1,10 @@
 'use strict';
 const CLE='patrimoine-v1';
-const vide=()=>({comptes:{depot:0,livretA:0,lep:0,jeune:0},pea:{especes:0,versements:0,ouverture:'',lignes:[]},or:{grammes:0,napoleons:0,achat:0},budget:{},recus:[],annonces:{},historique:{},investi:'',masque:false,config:false,ops:[],annul:null});
-let S=vide(), M={maj:null,titres:{},or_eur_g:null,actus:[]}, vue='accueil', etape=0, brouillon=null, op=null;
+const vide=()=>({comptes:{depot:0,livretA:0,lep:0,jeune:0},pea:{especes:0,versements:0,ouverture:'',lignes:[]},or:{grammes:0,napoleons:0,achat:0},budget:{},recus:[],annonces:{},historique:{},investi:'',masque:false,config:false,ops:[],annul:null,traites:[]});
+const CC='cours-v1';
+let S=vide(), M={maj:null,titres:{},or_eur_g:null,actus:[],erreur:false,ko:0}, vue='accueil', etape=0, brouillon=null, op=null, choix=null, pre=null, trouvailles=[], minuteur=null, enCours=false;
 try{const x=JSON.parse(localStorage.getItem(CLE));if(x)S=Object.assign(vide(),x)}catch(e){}
+try{const c=JSON.parse(localStorage.getItem(CC));if(c){M.titres=c.titres||{};M.or_eur_g=c.or_eur_g||null;M.maj=c.maj||null}}catch(e){}
 
 const $=s=>document.querySelector(s);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -14,6 +16,66 @@ const jour=()=>{const d=new Date();return new Date(d-d.getTimezoneOffset()*6e4).
 const mois=()=>jour().slice(0,7);
 const fdate=d=>d?new Date(d+'T12:00:00').toLocaleDateString('fr-FR',{day:'numeric',month:'short',year:'numeric'}):'';
 const sauver=()=>{try{localStorage.setItem(CLE,JSON.stringify(S))}catch(e){alert("Impossible d'enregistrer sur ce téléphone.")}};
+
+S.pea.lignes.forEach(l=>{if(!l.depuis)l.depuis=jour()});
+
+/* ---------- internet : cours, recherche, dividendes (jamais tes montants) ---------- */
+const PROXY='https://proxy.cors.dev/', YH='https://query1.finance.yahoo.com';
+const MARCHES=new Set(['PAR','AMS','BRU','LIS','MIL','MCE','GER']);
+async function yget(url){
+  const r=await fetch(PROXY+url,{credentials:'omit',referrerPolicy:'no-referrer',cache:'no-store'});
+  if(!r.ok)throw new Error('http '+r.status);
+  return r.json();
+}
+async function chercher(q){
+  const d=await yget(`${YH}/v1/finance/search?q=${encodeURIComponent(q)}&quotesCount=20&newsCount=0&listsCount=0`);
+  return (d.quotes||[]).filter(x=>['EQUITY','ETF'].includes(x.quoteType)&&MARCHES.has(x.exchange)).slice(0,8)
+    .map(x=>({sym:x.symbol,nom:x.longname||x.shortname||x.symbol,place:x.exchDisp||x.exchange,type:x.quoteType}));
+}
+async function cotation(sym){
+  const d=await yget(`${YH}/v8/finance/chart/${encodeURIComponent(sym)}?range=1y&interval=1d&events=div`);
+  const r=d.chart?.result?.[0]; if(!r)throw new Error('vide');
+  const par={}, cl0=r.indicators?.quote?.[0]?.close||[];
+  (r.timestamp||[]).forEach((t,i)=>{if(cl0[i]!=null)par[new Date(t*1000).toISOString().slice(0,10)]=cl0[i]});
+  const cl=Object.keys(par).sort().map(k=>par[k]);
+  const cours=r.meta?.regularMarketPrice??cl[cl.length-1];
+  if(!(cours>0))throw new Error('pas de cours');
+  const dividendes=Object.values(r.events?.dividends||{}).map(x=>({date:new Date(x.date*1000).toISOString().slice(0,10),montant:+(+x.amount).toFixed(4)})).sort((a,b)=>a.date.localeCompare(b.date));
+  return {cours:+(+cours).toFixed(4),veille:cl.length>1?+(+cl[cl.length-2]).toFixed(4):null,devise:r.meta?.currency,dividendes};
+}
+async function prixOr(){
+  const [g,e]=await Promise.all([yget(`${YH}/v8/finance/chart/${encodeURIComponent('GC=F')}?range=5d&interval=1d`),yget(`${YH}/v8/finance/chart/${encodeURIComponent('EURUSD=X')}?range=5d&interval=1d`)]);
+  const p=g.chart.result[0].meta.regularMarketPrice/e.chart.result[0].meta.regularMarketPrice/31.1034768;
+  if(!(p>0))throw new Error('or');return p;
+}
+const garderCours=()=>{try{localStorage.setItem(CC,JSON.stringify({maj:M.maj,titres:M.titres,or_eur_g:M.or_eur_g}))}catch(e){}};
+function reaffiche(){if(!S.config||op||document.querySelector('input:focus,select:focus'))return;afficher()}
+async function rafraichir(force){
+  if(enCours||!S.config)return;
+  if(!force&&M.maj&&Date.now()-M.maj<60000)return;
+  enCours=true;$('#rafr').textContent='⏳';
+  const syms=[...new Set(S.pea.lignes.map(l=>l.sym).filter(x=>!x.startsWith('libre:')))];
+  let ok=0,ko=0;
+  await Promise.all(syms.map(async x=>{try{const c=await cotation(x);if(c.devise&&c.devise!=='EUR'){ko++;return}M.titres[x]={...(M.titres[x]||{}),...c};ok++}catch(e){ko++}}));
+  if(S.or.grammes||S.or.napoleons){try{M.or_eur_g=+(await prixOr()).toFixed(2);ok++}catch(e){ko++}}
+  M.ko=ko;M.erreur=!ok&&ko>0;
+  if(ok){M.maj=Date.now();garderCours();photo();sauver()}
+  enCours=false;$('#rafr').textContent='↻';reaffiche();
+}
+const etatCours=()=>{
+  if(!M.maj)return M.erreur?'Cours indisponibles : vérifie ta connexion':'Cours en cours de chargement…';
+  const t=new Date(M.maj).toLocaleString('fr-FR',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'});
+  return 'Cours du '+t+(M.erreur?' · connexion impossible, derniers cours connus':M.ko?` · ${M.ko} titre(s) sans cours`:'');
+};
+/* Dividendes détachés depuis que tu détiens la ligne, pas encore confirmés */
+function recents(){
+  const auj=jour(), lim=new Date(Date.now()-60*864e5).toISOString().slice(0,10), out=[];
+  for(const l of S.pea.lignes)for(const d of (M.titres[l.sym]?.dividendes||[]))
+    if(d.date<=auj&&d.date>=lim&&d.date>l.depuis&&!S.traites.includes(l.sym+'|'+d.date))
+      out.push({sym:l.sym,nom:l.nom,date:d.date,montant:d.montant,total:d.montant*l.qte});
+  return out.sort((a,b)=>b.date.localeCompare(a.date));
+}
+const cartesDiv=()=>recents().map((d,i)=>`<div class="card alerte"><div>💶 <b>${esc(d.nom)}</b> : ${d.montant.toFixed(2)} € par titre détaché le ${fdate(d.date)}<div class="mut">≈ ${eur(d.total)} brut, à confirmer avec ce que Fortuneo a versé</div></div><div><button class="ok" data-a="divconf" data-i="${i}">Ajouter</button><br><button class="lien" data-a="divignore" data-i="${i}">Ignorer</button></div></div>`).join('');
 
 /* ---------- calculs ---------- */
 function ligne(l){
@@ -48,7 +110,7 @@ function aVenir(){
       if(i>=0)est.splice(i,1);
       est.push({date:man.date,montant:man.montant,statut:'saisi par toi'});
     }
-    for(const d of est)out.push({...d,statut:d.statut||'estimation',sym:l.sym,nom:l.nom,total:d.montant*l.qte});
+    for(const d of est)out.push({...d,statut:d.statut||'estimation d\'après l\'an dernier',sym:l.sym,nom:l.nom,total:d.montant*l.qte});
   }
   return out.sort((a,b)=>a.date.localeCompare(b.date));
 }
@@ -58,9 +120,9 @@ const rang=(g,d)=>`<div class="row"><div>${g}</div><div>${d}</div></div>`;
 const champ=(id,lib,val,type='text')=>`<label for="${id}">${lib}</label><input id="${id}" ${type==='date'?'type="date"':'type="text"'+(type==='num'?' inputmode="decimal"':'')} value="${esc(val||'')}">`;
 
 const tuile=(a,icone,titre,sous)=>`<button class="tuile" data-a="${a}"><b>${icone}</b><span>${titre}<small>${sous}</small></span></button>`;
-const listeTitres=sel=>Object.entries(M.titres).sort((a,b)=>a[1].nom.localeCompare(b[1].nom)).map(([k,t])=>`<option value="${esc(k)}"${k===sel?' selected':''}>${esc(t.nom)}</option>`).join('');
-const mesTitres=()=>S.pea.lignes.map(l=>`<option value="${esc(l.sym)}">${esc(l.nom)} (${l.qte})</option>`).join('');
-const choixTitre=()=>`<label for="f-sym">Action ou ETF</label><select id="f-sym"><option value="">Autre (écrire le nom)</option>${listeTitres()}</select>${champ('f-nom','Nom, si « Autre »','')}`;
+const mesTitres=sel=>S.pea.lignes.map(l=>`<option value="${esc(l.sym)}"${l.sym===sel?' selected':''}>${esc(l.nom)} (${l.qte})</option>`).join('');
+const choixTexte=()=>choix?`✅ <b>${esc(choix.nom)}</b> <span class="mut">${esc(choix.sym)}${choix.cours?' · '+choix.cours.toFixed(2)+' €':''}</span>`:'<span class="mut">Aucun titre choisi</span>';
+const choixTitre=()=>`<label for="f-q">Action ou ETF</label><div id="f-choix" class="choix">${choixTexte()}</div><input id="f-q" type="search" placeholder="Chercher : Rheinmetall, WPEA, un code ISIN…" autocomplete="off" autocapitalize="off"><div id="f-res"></div><p class="mut">Places proposées : Paris, Amsterdam, Bruxelles, Lisbonne, Milan, Madrid, Xetra. Vérifie que le titre est bien accessible dans ton PEA chez Fortuneo.</p><details><summary class="mut">Introuvable ? Saisie libre</summary>${champ('f-nom','Nom du titre (sans cours automatique)','')}</details>`;
 
 /* ---------- configuration de départ (une seule fois) ---------- */
 function config(){
@@ -79,7 +141,7 @@ const FORMS={
  achat:['Achat',()=>choixTitre()+champ('f-qte','Quantité achetée','','num')+champ('f-prix','Prix unitaire payé (€)','','num')+champ('f-frais','Frais (€)','','num')+champ('f-date','Date',jour(),'date')],
  vente:['Vente',()=>`<label for="f-sym">Titre vendu</label><select id="f-sym">${mesTitres()}</select>`+champ('f-qte','Quantité vendue','','num')+champ('f-prix','Prix unitaire (€)','','num')+champ('f-frais','Frais (€)','','num')+champ('f-date','Date',jour(),'date')],
  versement:['Versement sur le PEA',()=>champ('f-m','Montant (€)','','num')+champ('f-date','Date',jour(),'date')+'<p class="mut">Retiré du compte de dépôt et ajouté aux espèces du PEA.</p>'],
- dividende:['Dividende reçu',()=>`<label for="f-sym">Titre</label><select id="f-sym">${mesTitres()}</select>`+champ('f-m','Montant reçu (€)','','num')+champ('f-date','Date',jour(),'date')],
+ dividende:['Dividende reçu',()=>`<label for="f-sym">Titre</label><select id="f-sym">${mesTitres(pre?.sym)}</select>`+champ('f-m','Montant reçu (€)',pre?pre.total.toFixed(2):'','num')+champ('f-date','Date',jour(),'date')+(pre?'<p class="mut">Montant brut estimé : remplace-le par ce que Fortuneo a réellement crédité.</p>':'')],
  soldes:['Mettre à jour mes soldes',()=>champ('c-depot','Compte de dépôt (€)',S.comptes.depot,'num')+champ('c-livretA','Livret A (€)',S.comptes.livretA,'num')+champ('c-lep','LEP (€)',S.comptes.lep,'num')+champ('c-jeune','Livret Jeune (€)',S.comptes.jeune,'num')+S.pea.lignes.map((l,i)=>M.titres[l.sym]?'':champ('k-'+i,'Cours actuel de '+esc(l.nom)+' (€)',l.coursManuel,'num')).join('')],
  budget:['Entrées et dépenses du mois',()=>{const b=S.budget[mois()]||{};return champ('b-e','Entrées (€)',b.entrees,'num')+champ('b-d','Dépenses (€)',b.depenses,'num')}],
  or:['Mon or',()=>champ('o-g','Or fin (grammes)',S.or.grammes,'num')+champ('o-n','Napoléons 20 F (nombre)',S.or.napoleons,'num')+champ('o-a','Prix d\'achat total (€)',S.or.achat,'num')]
@@ -92,24 +154,24 @@ accueil(){
   const h=Object.entries(S.historique).sort(), avant=h.filter(e=>e[0]<mois()).pop();
   const rappel=new Date().getDate()>=5&&S.investi!==mois()?`<div class="card alerte"><span>📅 Pense à investir sur ton PEA</span><button class="ok" data-a="investi">Fait</button></div>`:'';
   const b=S.budget[mois()], prochain=aVenir()[0], c=S.comptes;
-  return rappel+`<div class="card centre"><div class="mut">Mon patrimoine</div><div class="big">${eur(x.total)}</div>${avant?`<div>${gain(x.total-avant[1])} <span class="mut">depuis le mois dernier</span></div>`:''}
+  return rappel+cartesDiv()+`<div class="card centre"><div class="mut">Mon patrimoine</div><div class="big">${eur(x.total)}</div>${avant?`<div>${gain(x.total-avant[1])} <span class="mut">depuis le mois dernier</span></div>`:''}
   <div class="donut" style="background:${x.total?`conic-gradient(${tranches})`:'var(--line)'}"></div>
   ${parts.map(p=>rang(`<span class="dot" style="background:var(${p[2]})"></span>${p[0]}`,`${eur(p[1])} <span class="mut">${x.total?Math.round(p[1]/x.total*100):0} %</span>`)).join('')}</div>
   <div class="card"><h2>Mes comptes</h2>${rang('Compte de dépôt',eur(c.depot))}${rang('Livret A',eur(c.livretA))}${rang('LEP',eur(c.lep))}${rang('Livret Jeune',eur(c.jeune))}${rang('Espèces PEA',eur(S.pea.especes))}</div>
   ${b?`<div class="card"><h2>Ce mois-ci</h2>${rang('Entrées',eur(b.entrees))}${rang('Dépenses',eur(b.depenses))}${rang('<b>Reste</b>',gain(b.entrees-b.depenses))}</div>`:''}
   ${prochain?`<div class="card"><h2>Prochain dividende (${esc(prochain.statut)})</h2>${rang(`${esc(prochain.nom)}<div class="mut">${fdate(prochain.date)}</div>`,eur(prochain.total))}</div>`:''}
-  <p class="mut centre">${M.maj?'Cours du '+esc(M.maj):'Cours pas encore disponibles'}</p>`;
+  <p class="mut centre">${esc(etatCours())}</p>`;
 },
 pea(){
   const x=totaux(), cout=x.L.reduce((a,l)=>a+l.cout,0), pv=x.titres-cout, j=x.L.reduce((a,l)=>a+l.jourEur,0);
   return `<div class="card centre"><div class="mut">Valeur du PEA</div><div class="big">${eur(x.pea)}</div><div>${gain(pv,cout?pv/cout*100:0)} <span class="mut">plus-value</span></div><div class="mut">Dernière séance : ${gain(j)}</div></div>
   <div class="card">${x.L.map(l=>rang(`<b>${esc(l.nom)}</b><div class="mut"><span class="m">${l.qte}</span> × ${l.cours.toFixed(2)} €<br>PRU ${l.pru.toFixed(2)} €${l.sansCours?' · pas de cours auto':''}</div>`,`${eur(l.valeur)}<div>${gain(l.pv,l.pvp)}</div>`)).join('')||'<p class="mut">Aucune ligne. Utilise le bouton +.</p>'}
-  ${rang('Espèces non investies',eur(S.pea.especes))}${S.pea.versements?rang('Total versé',eur(S.pea.versements)):''}</div>`;
+  ${rang('Espèces non investies',eur(S.pea.especes))}${S.pea.versements?rang('Total versé',eur(S.pea.versements)):''}</div><p class="mut centre">${esc(etatCours())}</p>`;
 },
 divs(){
   const av=aVenir(), lim=(+jour().slice(0,4)+1)+jour().slice(4), an=jour().slice(0,4);
   const douze=av.filter(d=>d.date<lim).reduce((a,d)=>a+d.total,0), recu=S.recus.filter(r=>r.date.startsWith(an)).reduce((a,r)=>a+r.montant,0);
-  return `<div class="card centre"><div class="mut">Attendu sur 12 mois (estimation)</div><div class="big">${eur(douze)}</div><div class="mut">Déjà reçu en ${an} : ${eur(recu)}</div></div>
+  return cartesDiv()+`<div class="card centre"><div class="mut">Attendu sur 12 mois (estimation)</div><div class="big">${eur(douze)}</div><div class="mut">Déjà reçu en ${an} : ${eur(recu)}</div></div>
   <div class="card"><h2>À venir</h2>${av.slice(0,20).map(d=>rang(`<b>${esc(d.nom)}</b><div class="mut">${fdate(d.date)} · ${esc(d.statut)}</div>`,`${eur(d.total)}<div class="mut">${d.montant.toFixed(2)} € / titre</div>`)).join('')||'<p class="mut">Rien à afficher pour l\'instant.</p>'}</div>
   ${S.recus.length?`<div class="card"><h2>Reçus</h2>${S.recus.map(r=>rang(`${esc(r.nom)}<div class="mut">${fdate(r.date)}</div>`,eur(r.montant))).join('')}</div>`:''}`;
 },
@@ -142,15 +204,17 @@ const v=id=>$('#'+id).value.trim();
 
 /* Lit le titre choisi dans un formulaire */
 function titreChoisi(lignes){
-  const sym=v('f-sym'), nom=$('#f-nom')?v('f-nom'):'';
-  if(sym)return {sym,nom:M.titres[sym]?.nom||lignes.find(l=>l.sym===sym)?.nom||sym};
+  const sel=$('#f-sym');
+  if(sel){const sym=sel.value;return sym?{sym,nom:lignes.find(l=>l.sym===sym)?.nom||sym}:null}
+  if(choix)return {sym:choix.sym,nom:choix.nom};
+  const nom=$('#f-nom')?v('f-nom'):'';
   if(!nom)return null;
   return {sym:lignes.find(l=>l.nom.toLowerCase()===nom.toLowerCase())?.sym||'libre:'+nom.toLowerCase(),nom};
 }
 /* Achat : nouveau PRU = (ancien coût + achat + frais) / nouvelle quantité */
-function acheter(lignes,t,qte,prix,frais){
+function acheter(lignes,t,qte,prix,frais,date){
   let l=lignes.find(l=>l.sym===t.sym);
-  if(!l){l={sym:t.sym,nom:t.nom,qte:0,pru:0};lignes.push(l)}
+  if(!l){l={sym:t.sym,nom:t.nom,qte:0,pru:0,depuis:date||jour()};lignes.push(l)}
   l.pru=(l.qte*l.pru+qte*prix+frais)/(l.qte+qte);
   l.qte=+(l.qte+qte).toFixed(6);
   return l;
@@ -165,7 +229,7 @@ function ajouterLigne(){
   const t=titreChoisi(brouillon.pea.lignes), qte=num(v('f-qte')), pru=num(v('f-pru'));
   if(!t||qte<=0||pru<=0){alert('Indique le titre, la quantité et le PRU.');return false}
   if(brouillon.pea.lignes.some(l=>l.sym===t.sym)){alert('Ce titre est déjà ajouté.');return false}
-  brouillon.pea.lignes.push({...t,qte,pru});
+  brouillon.pea.lignes.push({...t,qte,pru,depuis:jour()});
 }
 function appliquer(){
   const date=$('#f-date')?v('f-date')||jour():jour(), m=$('#f-m')?num(v('f-m')):0;
@@ -181,7 +245,7 @@ function appliquer(){
         S.pea.versements+=manque;S.comptes.depot-=manque;S.pea.especes+=manque;
       }
       S.pea.especes-=cout;
-      const l=acheter(S.pea.lignes,t,qte,prix,frais);
+      const l=acheter(S.pea.lignes,t,qte,prix,frais,date);
       return {date,txt:`Achat ${qte} × ${t.nom} à ${e2(prix)} · PRU ${e2(l.pru)}`};
     }
     const i=S.pea.lignes.findIndex(l=>l.sym===t.sym), l=S.pea.lignes[i];
@@ -198,7 +262,7 @@ function appliquer(){
   if(op==='dividende'){
     const t=titreChoisi(S.pea.lignes);
     if(!t||m<=0)return refus('Indique le titre et le montant.');
-    S.recus.unshift({nom:t.nom,date,montant:m});S.pea.especes+=m;
+    S.recus.unshift({nom:t.nom,date,montant:m});S.pea.especes+=m;if(pre&&pre.sym===t.sym)S.traites.push(pre.sym+'|'+pre.date);
     return {date,txt:`Dividende ${t.nom} ${e2(m)}`};
   }
   if(op==='soldes'){for(const k of Object.keys(S.comptes))S.comptes[k]=num(v('c-'+k));S.pea.lignes.forEach((l,i)=>{if($('#k-'+i))l.coursManuel=num(v('k-'+i))||undefined});return {date,txt:'Soldes mis à jour'}}
@@ -216,15 +280,18 @@ const ACTIONS={
    /* une ligne remplie mais pas encore ajoutée n'est pas perdue */
    if(etape===2&&(v('f-qte')||v('f-pru'))&&ajouterLigne()===false)return false;
    if(etape<3){etape++;return}
+   brouillon.pea.lignes.forEach(l=>{l.depuis=l.depuis||jour()});
    S={...brouillon,config:true,annul:null};brouillon=null;etape=0;vue='accueil'},
  ...Object.fromEntries(Object.keys(FORMS).map(k=>['op-'+k,()=>{
    if((k==='vente'||k==='dividende')&&!S.pea.lignes.length){alert('Ajoute d\'abord un titre avec « Achat ».');return false}
    op=k}])),
- fermer(){op=null},
+ fermer(){op=null;pre=null},
+ divconf(i){const d=recents()[+i];if(!d)return false;pre=d;op='dividende';vue='plus'},
+ divignore(i){const d=recents()[+i];if(!d)return false;S.traites.push(d.sym+'|'+d.date)},
  valider(){
    const avant=JSON.stringify({...S,annul:null});
    const r=appliquer();if(!r)return false;
-   S.ops.unshift(r);S.annul=avant;op=null},
+   S.ops.unshift(r);S.annul=avant;op=null;pre=null},
  defaire(){if(!confirm('Annuler la dernière opération ?'))return false;S=JSON.parse(S.annul)},
  reconfig(){S.config=false;brouillon=null;etape=0},
  ics(){const d=new Date();if(d.getDate()>5)d.setMonth(d.getMonth()+1,5);else d.setDate(5);
@@ -235,13 +302,24 @@ const ACTIONS={
 };
 
 document.addEventListener('click',e=>{
-  const n=e.target.closest('#nav button, #reg');if(n){if(!S.config)return;vue=n.dataset.v;op=null;afficher();scrollTo(0,0);return}
+  const p=e.target.closest('[data-pick]');
+  if(p){const t=trouvailles[+p.dataset.pick];if(!t)return;
+    choix={sym:t.sym,nom:t.nom};$('#f-res').innerHTML='';$('#f-q').value='';$('#f-choix').innerHTML=choixTexte()+' <span class="mut">…</span>';
+    cotation(t.sym).then(c=>{
+      if(c.devise&&c.devise!=='EUR'){alert('Ce titre est coté en '+c.devise+' : il n\'est pas géré par l\'appli.');choix=null}
+      else{M.titres[t.sym]={...(M.titres[t.sym]||{}),...c};garderCours();if(choix?.sym===t.sym){choix.cours=c.cours;const pr=$('#f-prix');if(pr&&!pr.value)pr.value=String(c.cours).replace('.',',')}}
+    }).catch(()=>{}).finally(()=>{if($('#f-choix'))$('#f-choix').innerHTML=choixTexte()});
+    return}
+  if(e.target.closest('#rafr')){rafraichir(true);return}
+  const n=e.target.closest('#nav button, #reg');if(n){if(!S.config)return;vue=n.dataset.v;op=null;pre=null;choix=null;afficher();scrollTo(0,0);return}
   if(e.target.closest('#masquer')){S.masque=!S.masque;sauver();afficher();return}
   const b=e.target.closest('[data-a]');if(!b)return;
   const a=b.dataset.a;
   if(ACTIONS[a](b.dataset.i)===false)return;
+  choix=null;
   if(S.config)photo();
   sauver();afficher();
+  if(a==='suivant'&&S.config)rafraichir(true);
   if(a!=='ajoutLigne'&&a!=='retirer')scrollTo(0,0);
 });
 document.addEventListener('change',async e=>{
@@ -252,8 +330,24 @@ document.addEventListener('change',async e=>{
   }catch(err){alert('Fichier de sauvegarde non reconnu.')}
 });
 
+document.addEventListener('input',e=>{
+  if(e.target.id!=='f-q')return;
+  clearTimeout(minuteur);const q=e.target.value.trim(), res=$('#f-res');
+  if(q.length<2){res.innerHTML='';return}
+  res.innerHTML='<p class="mut">Recherche…</p>';
+  minuteur=setTimeout(async()=>{
+    try{
+      const r=await chercher(q);if($('#f-q')?.value.trim()!==q)return;trouvailles=r;
+      $('#f-res').innerHTML=r.length?r.map((t,i)=>`<button class="res" data-pick="${i}"><b>${esc(t.nom)}</b><span class="mut">${esc(t.sym)} · ${esc(t.place)}${t.type==='ETF'?' · ETF':''}</span></button>`).join(''):'<p class="mut">Rien sur ces places. Essaie le ticker ou le code ISIN, ou la saisie libre.</p>';
+    }catch(err){if($('#f-res'))$('#f-res').innerHTML='<p class="mut">Recherche impossible (connexion ?). Tu peux utiliser la saisie libre.</p>'}
+  },450);
+});
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)rafraichir()});
+addEventListener('online',()=>rafraichir(true));
+
 afficher();
-/* Seul accès réseau : un fichier public identique pour tout le monde. Rien n'est envoyé. */
-fetch('data/market.json',{cache:'no-store',credentials:'omit'}).then(r=>r.json()).then(d=>{M=d;photo();sauver();if(S.config&&!op)afficher();else if(!S.config&&etape===2&&!document.querySelector('input:focus,select:focus')&&!document.querySelector('#f-qte')?.value)afficher()}).catch(()=>{});
+rafraichir(true);
+/* Actualités : fichier public identique pour tout le monde. Rien n'est envoyé. */
+fetch('data/market.json',{cache:'no-store',credentials:'omit'}).then(r=>r.json()).then(d=>{M.actus=d.actus||[];if(vue==='actus')reaffiche()}).catch(()=>{});
 navigator.storage?.persist?.();
 if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js');
